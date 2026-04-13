@@ -1,0 +1,37 @@
+*.iml
+.gradle
+/local.properties
+/.idea/
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Project docs not required to run app
+/docs/
+/Docs/
+
+# AI/agent metadata and instruction files
+/.atl/
+/skills/
+/AGENTS.md
+/agents.md
+/CLAUDE.md
+/GEMINI.md
+/copilot-instructions.md
+/memory.md
+
+# Agent tool config folders (if created later)
+/.agent/
+/.claude/
+/.cursor/
+/.gemini/
+/.copilot/
