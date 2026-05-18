@@ -25,6 +25,8 @@ public class NfcReadSimulatedHandler implements ActionHandler {
     @Override
     public BlackBoxResult handle(BlackBoxRequest request) throws Exception {
         JSONObject payload = new JSONObject(request.getPayloadJson());
+        // El delay viene del cliente solo para simular latencia; se acota para evitar
+        // sleeps negativos o ocupar workers durante demasiado tiempo.
         int delayMs = payload.optInt("simulate_delay_ms", DEFAULT_DELAY_MS);
         if (delayMs < 0) {
             delayMs = 0;
@@ -33,6 +35,8 @@ public class NfcReadSimulatedHandler implements ActionHandler {
             delayMs = 5_000;
         }
 
+        // El handler no fabrica la lectura: delega la simulación al gateway y solo
+        // adapta el resultado al contrato BlackBoxResult.
         String dataJson = nfcGateway.readSimulated(delayMs);
         return BlackBoxResult.success(
                 request.getRequestId(),

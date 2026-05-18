@@ -35,3 +35,20 @@ local.properties
 /.cursor/
 /.gemini/
 /.copilot/
+# Local Pi runtime state
+.atl/
+.pi/
+
+# Local IDE metadata
+.project
+.settings/
+.classpath
+app/.project
+app/.settings/
+app/.classpath
+
+# Generated agent review/context artifacts
+context*.md
+fresh-review*.md
+final-*.md
+worker-*.md
