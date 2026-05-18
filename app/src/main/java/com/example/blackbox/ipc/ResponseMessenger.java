@@ -19,6 +19,8 @@ public class ResponseMessenger {
             return;
         }
 
+        // Solo ERROR usa RESPONSE_ERROR; cancelaciones y timeouts siguen siendo
+        // respuestas terminales de resultado con su status correspondiente.
         int responseCode = BlackBoxStatuses.ERROR.equals(result.getStatus())
                 ? BlackBoxMessageCodes.RESPONSE_ERROR
                 : BlackBoxMessageCodes.RESPONSE_RESULT;
@@ -27,6 +29,8 @@ public class ResponseMessenger {
     }
 
     public void sendAck(Messenger replyTo, String requestId, String message, String dataJson) {
+        // ACK es deliberadamente mínimo y no terminal: el cliente debe esperar
+        // RESULT/ERROR para saber si la acción terminó bien.
         if (replyTo == null) {
             return;
         }
@@ -47,6 +51,8 @@ public class ResponseMessenger {
         try {
             replyTo.send(message);
         } catch (RemoteException exception) {
+            // El cliente pudo morir o desvincularse; el servicio no puede recuperar
+            // esa entrega, solo dejar evidencia en logs.
             Log.e(TAG_FLOW, "RESPONSE_SEND_FAILED", exception);
         }
     }

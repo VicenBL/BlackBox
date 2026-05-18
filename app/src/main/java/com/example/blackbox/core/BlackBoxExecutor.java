@@ -20,6 +20,8 @@ public class BlackBoxExecutor {
         void onCompleted(BlackBoxResult result);
     }
 
+    // Separamos trabajo de handlers y señalización de timeouts para que un handler bloqueado
+    // no impida emitir el resultado terminal por tiempo agotado.
     private final ExecutorService workerExecutor = Executors.newFixedThreadPool(2);
     private final ScheduledExecutorService timeoutExecutor = Executors.newSingleThreadScheduledExecutor();
     private final ConcurrentHashMap<String, TaskState> runningTasks = new ConcurrentHashMap<>();
@@ -28,6 +30,8 @@ public class BlackBoxExecutor {
         String requestId = request.getRequestId();
         TaskState state = new TaskState();
 
+        // Rechazamos request_id duplicado para no generar dos respuestas terminales
+        // con el mismo correlativo del cliente.
         if (runningTasks.putIfAbsent(requestId, state) != null) {
             callback.onCompleted(
                     BlackBoxResult.error(requestId, BlackBoxStatusCodes.ERR_EXECUTION_FAILED, "El request_id está duplicado")
@@ -38,6 +42,8 @@ public class BlackBoxExecutor {
         long startedAt = SystemClock.elapsedRealtime();
 
         state.future = workerExecutor.submit(() -> {
+            // Ninguna excepción del handler debe escapar al hilo del servicio; todo se traduce
+            // a resultado del protocolo para que el cliente reciba una respuesta estable.
             try {
                 BlackBoxResult handlerResult = handler.handle(request);
                 if (handlerResult == null) {
@@ -88,6 +94,8 @@ public class BlackBoxExecutor {
         });
 
         state.timeoutFuture = timeoutExecutor.schedule(() -> {
+            // Timeout y handler compiten por el mismo flag: el primero que gana emite
+            // la única respuesta terminal y limpia el registro de tareas.
             if (!state.responded.compareAndSet(false, true)) {
                 return;
             }
@@ -108,6 +116,8 @@ public class BlackBoxExecutor {
     }
 
     public boolean cancel(String requestId) {
+        // Future.cancel(true) es best-effort: corta rápido si el handler respeta interrupciones,
+        // pero la garantía del protocolo es no emitir más de una respuesta terminal.
         TaskState state = runningTasks.get(requestId);
         if (state == null) {
             return false;
@@ -144,6 +154,8 @@ public class BlackBoxExecutor {
     }
 
     private void complete(String requestId, TaskState state, CompletionCallback callback, BlackBoxResult result) {
+        // Camino terminal exitoso del executor: cancela el timeout pendiente y libera la tarea
+        // antes de notificar al dispatcher.
         if (!state.responded.compareAndSet(false, true)) {
             return;
         }

@@ -10,6 +10,11 @@ public class BlackBoxRequest {
     private final String payloadJson;
     private final long timeoutMs;
     private final String targetRequestId;
+    private final String sessionId;
+    private final Long seq;
+    private final String nonce;
+    private final String proof;
+    private final String callerPackage;
     private final Messenger replyTo;
     private final long receivedAtMs;
 
@@ -21,6 +26,11 @@ public class BlackBoxRequest {
             String payloadJson,
             long timeoutMs,
             String targetRequestId,
+            String sessionId,
+            Long seq,
+            String nonce,
+            String proof,
+            String callerPackage,
             Messenger replyTo,
             long receivedAtMs
     ) {
@@ -31,6 +41,11 @@ public class BlackBoxRequest {
         this.payloadJson = payloadJson;
         this.timeoutMs = timeoutMs;
         this.targetRequestId = targetRequestId;
+        this.sessionId = sessionId;
+        this.seq = seq;
+        this.nonce = nonce;
+        this.proof = proof;
+        this.callerPackage = callerPackage;
         this.replyTo = replyTo;
         this.receivedAtMs = receivedAtMs;
     }
@@ -61,6 +76,45 @@ public class BlackBoxRequest {
 
     public String getTargetRequestId() {
         return targetRequestId;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public Long getSeq() {
+        return seq;
+    }
+
+    public String getNonce() {
+        return nonce;
+    }
+
+    public String getProof() {
+        return proof;
+    }
+
+    public String getCallerPackage() {
+        return callerPackage;
+    }
+
+    public BlackBoxRequest withCallerPackage(String value) {
+        return new BlackBoxRequest(
+                protocolVersion,
+                requestId,
+                messageCode,
+                action,
+                payloadJson,
+                timeoutMs,
+                targetRequestId,
+                sessionId,
+                seq,
+                nonce,
+                proof,
+                value,
+                replyTo,
+                receivedAtMs
+        );
     }
 
     public Messenger getReplyTo() {

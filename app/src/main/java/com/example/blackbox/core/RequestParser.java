@@ -16,10 +16,17 @@ import com.example.blackbox.model.BlackBoxResult;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.regex.Pattern;
+
 public class RequestParser {
+    // Límites públicos del contrato IPC v1: protegen al servicio de mensajes malformados
+    // y mantienen tiempos de ejecución razonables para clientes externos.
     public static final long DEFAULT_TIMEOUT_MS = 8_000L;
     public static final long MIN_TIMEOUT_MS = 1_000L;
     public static final long MAX_TIMEOUT_MS = 30_000L;
+    private static final int MAX_SESSION_ID_LENGTH = 128;
+    private static final int MAX_PROOF_LENGTH = 2048;
+    private static final Pattern NONCE_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{16,256}$");
 
     private static final String INTERNAL_CANCEL_ACTION = "__internal.cancel__";
 
@@ -28,6 +35,8 @@ public class RequestParser {
         Bundle data = message.getData() != null ? message.getData() : Bundle.EMPTY;
 
         String requestId = readString(data, BlackBoxBundleKeys.REQUEST_ID);
+        // Sin Messenger de respuesta no podemos devolver un error de protocolo al cliente;
+        // el dispatcher solo podrá registrar el rechazo.
         if (replyTo == null) {
             return ParseOutcome.error(
                     null,
@@ -40,6 +49,8 @@ public class RequestParser {
         }
 
         int protocolVersion = data.getInt(BlackBoxBundleKeys.PROTOCOL_VERSION, Integer.MIN_VALUE);
+        // Fallar rápido ante versiones distintas evita interpretar un Bundle con forma
+        // nueva o antigua como si siguiera el contrato actual.
         if (protocolVersion != ProtocolVersion.CURRENT) {
             return ParseOutcome.error(
                     replyTo,
@@ -66,6 +77,8 @@ public class RequestParser {
                 ? data.getLong(BlackBoxBundleKeys.TIMEOUT_MS)
                 : DEFAULT_TIMEOUT_MS;
 
+        // El cliente propone timeout, pero el servicio acota la duración para proteger
+        // el pool de ejecución frente a esperas excesivas.
         if (timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
             return ParseOutcome.error(
                     replyTo,
@@ -77,6 +90,8 @@ public class RequestParser {
             );
         }
 
+        // REQUEST_PING se normaliza como una acción más para reutilizar router, executor
+        // y formato de respuesta sin crear un camino paralelo.
         switch (message.what) {
             case BlackBoxMessageCodes.REQUEST_PING:
                 return ParseOutcome.success(new BlackBoxRequest(
@@ -86,6 +101,11 @@ public class RequestParser {
                         BlackBoxActions.BLACKBOX_PING,
                         "{}",
                         timeoutMs,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
                         null,
                         replyTo,
                         SystemClock.elapsedRealtime()
@@ -141,6 +161,15 @@ public class RequestParser {
             );
         }
 
+        // Los campos auth son opcionales para compatibilidad con EXECUTE legado,
+        // pero las acciones auth y protegidas aplican requisitos más estrictos luego.
+        BlackBoxResult authValidationError = validateOptionalAuthContext(action, data, requestId);
+        if (authValidationError != null) {
+            return ParseOutcome.error(replyTo, authValidationError);
+        }
+
+        AuthContext authContext = parseOptionalAuthContext(data);
+
         return ParseOutcome.success(new BlackBoxRequest(
                 protocolVersion,
                 requestId,
@@ -148,6 +177,11 @@ public class RequestParser {
                 action,
                 payloadJson,
                 timeoutMs,
+                null,
+                authContext.sessionId,
+                authContext.seq,
+                authContext.nonce,
+                authContext.proof,
                 null,
                 replyTo,
                 SystemClock.elapsedRealtime()
@@ -182,9 +216,97 @@ public class RequestParser {
                 "{}",
                 timeoutMs,
                 targetRequestId,
+                null,
+                null,
+                null,
+                null,
+                null,
                 replyTo,
                 SystemClock.elapsedRealtime()
         ));
+    }
+
+    private BlackBoxResult validateOptionalAuthContext(String action, Bundle data, String requestId) {
+        // Bundle cruza procesos y puede traer tipos inesperados; validamos defensivamente
+        // antes de construir el modelo interno que usarán seguridad y handlers.
+        if (!isStringTypeSupported(data, BlackBoxBundleKeys.SESSION_ID)
+                || !isStringTypeSupported(data, BlackBoxBundleKeys.NONCE)
+                || !isStringTypeSupported(data, BlackBoxBundleKeys.PROOF)) {
+            return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_UNSUPPORTED,
+                    "Uno o más campos auth tienen un tipo no soportado");
+        }
+
+        String sessionId = readNullableTrimmed(data, BlackBoxBundleKeys.SESSION_ID);
+        if (sessionId != null) {
+            if (sessionId.isEmpty()) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_FORMAT,
+                        "session_id no puede estar vacío");
+            }
+            if (sessionId.length() > MAX_SESSION_ID_LENGTH) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_RANGE,
+                        "session_id supera la longitud máxima permitida");
+            }
+        }
+
+        if (data.containsKey(BlackBoxBundleKeys.SEQ)) {
+            if (!isSeqTypeSupported(data, BlackBoxBundleKeys.SEQ)) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_UNSUPPORTED,
+                        "seq tiene un tipo no soportado");
+            }
+
+            long seqValue = data.getLong(BlackBoxBundleKeys.SEQ);
+            if (seqValue < 1) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_RANGE,
+                        "seq debe ser mayor o igual a 1");
+            }
+        }
+
+        String nonce = readNullableTrimmed(data, BlackBoxBundleKeys.NONCE);
+        // El alfabeto del nonce evita espacios y caracteres de control al pasar por IPC,
+        // logs y payloads JSON hacia el backend.
+        if (nonce != null && !NONCE_PATTERN.matcher(nonce).matches()) {
+            return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_FORMAT,
+                    "nonce tiene formato inválido");
+        }
+
+        String proof = readNullableTrimmed(data, BlackBoxBundleKeys.PROOF);
+        if (proof != null) {
+            if (proof.isEmpty()) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_FORMAT,
+                        "proof no puede estar vacío");
+            }
+            if (proof.length() > MAX_PROOF_LENGTH) {
+                return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_INVALID_RANGE,
+                        "proof supera la longitud máxima permitida");
+            }
+        }
+
+        if (BlackBoxActions.AUTH_BEGIN.equals(action) && nonce == null) {
+            return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_MISSING_FIELDS,
+                    "Faltan campos auth para auth.begin");
+        }
+
+        if (BlackBoxActions.AUTH_PROVE.equals(action)
+                && (sessionId == null || !data.containsKey(BlackBoxBundleKeys.SEQ) || nonce == null || proof == null)) {
+            return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_MISSING_FIELDS,
+                    "Faltan campos auth para auth.prove");
+        }
+
+        if (BlackBoxActions.AUTH_REFRESH.equals(action)
+                && (sessionId == null || !data.containsKey(BlackBoxBundleKeys.SEQ))) {
+            return authError(requestId, BlackBoxStatusCodes.ERR_AUTH_MISSING_FIELDS,
+                    "Faltan campos auth para auth.refresh");
+        }
+
+        return null;
+    }
+
+    private static AuthContext parseOptionalAuthContext(Bundle data) {
+        String sessionId = readNullableTrimmed(data, BlackBoxBundleKeys.SESSION_ID);
+        Long seq = data.containsKey(BlackBoxBundleKeys.SEQ) ? data.getLong(BlackBoxBundleKeys.SEQ) : null;
+        String nonce = readNullableTrimmed(data, BlackBoxBundleKeys.NONCE);
+        String proof = readNullableTrimmed(data, BlackBoxBundleKeys.PROOF);
+        return new AuthContext(sessionId, seq, nonce, proof);
     }
 
     private static boolean isJsonObject(String payloadJson) {
@@ -199,6 +321,44 @@ public class RequestParser {
     private static String readString(Bundle data, String key) {
         String value = data.getString(key);
         return value == null ? "" : value.trim();
+    }
+
+    private static String readNullableTrimmed(Bundle data, String key) {
+        if (!data.containsKey(key)) {
+            return null;
+        }
+
+        Object value = data.get(key);
+        if (value == null) {
+            return "";
+        }
+
+        if (!(value instanceof String)) {
+            return null;
+        }
+
+        return ((String) value).trim();
+    }
+
+    private static boolean isSeqTypeSupported(Bundle data, String key) {
+        Object value = data.get(key);
+        return value instanceof Byte
+                || value instanceof Short
+                || value instanceof Integer
+                || value instanceof Long;
+    }
+
+    private static boolean isStringTypeSupported(Bundle data, String key) {
+        if (!data.containsKey(key)) {
+            return true;
+        }
+
+        Object value = data.get(key);
+        return value == null || value instanceof String;
+    }
+
+    private static BlackBoxResult authError(String requestId, int statusCode, String message) {
+        return BlackBoxResult.error(requestId, statusCode, message);
     }
 
     private static String safeRequestId(String requestId) {
@@ -242,6 +402,20 @@ public class RequestParser {
 
         public Messenger getReplyTo() {
             return replyTo;
+        }
+    }
+
+    private static class AuthContext {
+        private final String sessionId;
+        private final Long seq;
+        private final String nonce;
+        private final String proof;
+
+        private AuthContext(String sessionId, Long seq, String nonce, String proof) {
+            this.sessionId = sessionId;
+            this.seq = seq;
+            this.nonce = nonce;
+            this.proof = proof;
         }
     }
 }

@@ -13,9 +13,13 @@ public class RequestRouter {
         }
 
         for (ActionHandler handler : handlers) {
+            // Ignorar entradas nulas hace más robusta la composición del servicio
+            // sin obligar al router a conocer cada dependencia concreta.
             if (handler == null || handler.action() == null) {
                 continue;
             }
+            // Si dos handlers declaran la misma acción, el último gana; mantener acciones
+            // únicas es parte del contrato de registro.
             handlersByAction.put(handler.action(), handler);
         }
     }

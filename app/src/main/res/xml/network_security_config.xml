@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Desarrollo: permite HTTP cleartext para el mock auth backend en emulador/LAN.
+         Antes de producción, restringir dominios concretos o migrar a HTTPS. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,13 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Decisión pendiente de hardening: BlackBox persiste el override de backend auth
+         en SharedPreferences para desarrollo. Antes de producción, excluir
+         blackbox_auth_backend_prefs o eliminar el override si no debe restaurarse. -->
 </full-backup-content>

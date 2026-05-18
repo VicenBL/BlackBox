@@ -18,11 +18,14 @@ public class PermissionGuard {
         }
 
         PackageManager packageManager = appContext.getPackageManager();
+        // Un UID puede agrupar varios paquetes; validar uno solo podría autorizar
+        // o rechazar incorrectamente aplicaciones que comparten identidad Linux.
         String[] packageNames = packageManager.getPackagesForUid(uid);
         if (packageNames == null || packageNames.length == 0) {
             return false;
         }
 
+        // Aceptamos el UID si cualquiera de sus paquetes posee el permiso signature requerido.
         for (String packageName : packageNames) {
             if (packageManager.checkPermission(requiredPermission, packageName)
                     == PackageManager.PERMISSION_GRANTED) {
